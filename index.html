@@ -1253,7 +1253,7 @@
                     <button onclick="detectTelegramChatId()" class="py-2.5 bg-slate-800 hover:bg-slate-700 border border-cyan-500/50 text-cyan-300 font-bold rounded-xl text-xs">
                         🔍 Detectează Chat ID
                     </button>
-                    <button onclick="testTelegramCheckin()" class="py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl text-xs shadow">
+                    <button id="btn-test-tg" onclick="testTelegramCheckin()" class="py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl text-xs shadow disabled:opacity-50">
                         📨 Trimite Test Acum
                     </button>
                 </div>
@@ -1267,9 +1267,14 @@
                         <span id="cloud-sync-status" class="text-[10px] font-mono text-slate-400">Neconfigurat</span>
                     </div>
                     <input type="url" id="set-cloud-sync-url" placeholder="https://reset-bot.nume.workers.dev" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white font-mono">
-                    <button onclick="syncWithCloudNow()" class="w-full py-2 bg-emerald-600/85 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition">
-                        🔄 Sincronizează Acum cu Cloud-ul
-                    </button>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button onclick="syncWithCloudNow()" class="py-2 bg-emerald-600/85 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition">
+                            🔄 Sincronizează Acum
+                        </button>
+                        <button id="btn-check-bot-status" onclick="checkBotCloudStatus()" class="py-2 bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-300 font-bold rounded-xl text-xs transition disabled:opacity-50">
+                            🩺 Ce vede Botul?
+                        </button>
+                    </div>
                 </div>
 
                 <button onclick="requestBrowserNotifications()" class="w-full py-2 bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold rounded-xl text-[11px]">
@@ -3304,6 +3309,10 @@
             return `${y}-${m}-${day}`;
         }
 
+        const _storedLastDate = localStorage.getItem('reset_lastDate');
+        const _storedLastYMD = localStorage.getItem('reset_lastDateYMD');
+        const _initialLastYMD = _storedLastYMD || (_storedLastDate && !isNaN(new Date(_storedLastDate).getTime()) ? getLocalDateYMD(new Date(_storedLastDate)) : getLocalDateYMD());
+
         let state = {
             quitDate: localStorage.getItem('reset_quitDate') || getLocalNowISO(),
             phase: localStorage.getItem('reset_phase') || "1",
@@ -3320,8 +3329,8 @@
             cravingVictoriesToday: parseInt(localStorage.getItem('reset_cravingVictoriesToday') || "0", 10),
             totalCravingVictories: parseInt(localStorage.getItem('reset_totalCravingVictories') || "0", 10),
             triggerStats: JSON.parse(localStorage.getItem('reset_triggerStats') || '{}'),
-            lastDate: localStorage.getItem('reset_lastDate') || new Date().toDateString(),
-            lastDateYMD: localStorage.getItem('reset_lastDateYMD') || getLocalDateYMD(),
+            lastDate: _storedLastDate || new Date().toDateString(),
+            lastDateYMD: _initialLastYMD,
             supps: JSON.parse(localStorage.getItem('reset_supps') || '{"morning":false,"noon":false,"calm":false,"night":false}'),
             wakeMode: localStorage.getItem('reset_wakeMode') || "start",
             stepTimes: JSON.parse(localStorage.getItem('reset_stepTimes') || JSON.stringify(DEFAULT_STEP_TIMES)),
@@ -3332,8 +3341,11 @@
             tgChatId: localStorage.getItem('reset_tgChatId') || "",
             tgLastUpdateId: parseInt(localStorage.getItem('reset_tgLastUpdateId') || "0"),
             tgSentStepsToday: JSON.parse(localStorage.getItem('reset_tgSentStepsToday') || '{}'),
+            tgSentStepsDate: localStorage.getItem('reset_tgSentStepsDate') || _initialLastYMD,
             cloudSyncUrl: localStorage.getItem('reset_cloudSyncUrl') || "",
-            lastUpdated: parseInt(localStorage.getItem('reset_lastUpdated') || "0"),
+            lastUpdated: parseInt(localStorage.getItem('reset_lastUpdated') || "0", 10),
+            settingsUpdatedAt: parseInt(localStorage.getItem('reset_settingsUpdatedAt') || localStorage.getItem('reset_lastUpdated') || "0", 10),
+            cloudDirty: localStorage.getItem('reset_cloudDirty') === '1',
             theme: localStorage.getItem('reset_theme') || "dark",
             fontSize: localStorage.getItem('reset_fontSize') || "large",
             apiKey: localStorage.getItem('reset_apiKey') || "",
@@ -3362,6 +3374,10 @@
         let activeExTimer = { id: null, interval: null, remaining: 0 };
         let isPollingTelegram = false;
         let telegramWebhookConflict = false;
+        let telegramHasActiveWebhook = false;
+        let telegramWebhookChecked = false;
+        let initialCloudSyncDone = !state.cloudSyncUrl;
+        let isSendingTelegramManual = false;
 
         function haptic(ms = 40) {
             if (navigator.vibrate) {
@@ -3387,7 +3403,7 @@
         function checkDayRollover() {
             const currentToday = new Date().toDateString();
             const currentYMD = getLocalDateYMD();
-            if (state.lastDate !== currentToday) {
+            if (state.lastDateYMD !== currentYMD) {
                 // Arhivăm ziua anterioară în dailyHistory (păstrăm ultimele 60 de zile)
                 try {
                     const prevKey = state.lastDateYMD || getLocalDateYMD(new Date(state.lastDate));
@@ -3418,6 +3434,7 @@
                 state.supps = { morning: false, noon: false, calm: false, night: false };
                 state.stepsDone = { morning: false, noon: false, calm: false, night: false };
                 state.tgSentStepsToday = {};
+                state.tgSentStepsDate = currentYMD;
                 state.todayExternalMetrics = [];
                 state.mealsEatenToday = [];
                 state.sosLogsToday = [];
@@ -3434,6 +3451,7 @@
                 localStorage.setItem('reset_supps', JSON.stringify(state.supps));
                 localStorage.setItem('reset_stepsDone', JSON.stringify(state.stepsDone));
                 localStorage.setItem('reset_tgSentStepsToday', JSON.stringify({}));
+                localStorage.setItem('reset_tgSentStepsDate', currentYMD);
                 localStorage.setItem('reset_todayExternalMetrics', JSON.stringify([]));
                 localStorage.setItem('reset_mealsEatenToday', JSON.stringify([]));
                 localStorage.setItem('reset_sosLogsToday', JSON.stringify([]));
@@ -3451,6 +3469,9 @@
                 if (typeof renderFoodMeals === 'function') renderFoodMeals();
                 if (typeof renderMoveExtensions === 'function') renderMoveExtensions();
                 updateDashboard();
+            } else if (state.lastDate !== currentToday) {
+                state.lastDate = currentToday;
+                localStorage.setItem('reset_lastDate', currentToday);
             }
         }
 
@@ -3519,18 +3540,26 @@
             }, 1000);
 
             setInterval(() => {
-                if (state.tgToken && state.tgChatId && !state.cloudSyncUrl && !telegramWebhookConflict) {
+                if (shouldPwaHandleTelegramAuto()) {
                     pollTelegramUpdates();
                 }
             }, 6000);
 
-            if (state.tgToken && state.tgChatId && !state.cloudSyncUrl) {
-                setTimeout(pollTelegramUpdates, 1200);
-            }
-
             if (state.cloudSyncUrl) {
+                initialCloudSyncDone = false;
                 setCloudSyncStatus("⏳ Se verifică...", false);
-                setTimeout(() => pullCloudState(true), 600);
+                setTimeout(() => pullCloudState(true), 250);
+            } else {
+                initialCloudSyncDone = true;
+                if (state.tgToken && state.tgChatId) {
+                    checkTelegramWebhookStatus().then((hasWh) => {
+                        if (!hasWh && shouldPwaHandleTelegramAuto()) {
+                            pollTelegramUpdates();
+                        }
+                    });
+                } else {
+                    telegramWebhookChecked = true;
+                }
             }
 
             setInterval(() => {
@@ -3540,16 +3569,37 @@
             }, 30000);
 
             document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'hidden') {
+                    if (state.cloudSyncUrl && (state.cloudDirty || syncDebounceTimer)) {
+                        if (syncDebounceTimer) {
+                            clearTimeout(syncDebounceTimer);
+                            syncDebounceTimer = null;
+                        }
+                        pushCloudState({ keepalive: true });
+                    }
+                    return;
+                }
                 if (document.visibilityState === 'visible') {
                     checkDayRollover();
                     updateDashboard();
-                    checkScheduledCheckins();
-                    if (state.tgToken && state.tgChatId && !telegramWebhookConflict) {
-                        pollTelegramUpdates();
-                    }
                     if (state.cloudSyncUrl) {
-                        pullCloudState(false);
+                        pullCloudState(false).then(() => checkScheduledCheckins());
+                    } else {
+                        checkScheduledCheckins();
+                        if (shouldPwaHandleTelegramAuto()) {
+                            pollTelegramUpdates();
+                        }
                     }
+                }
+            });
+
+            window.addEventListener('pagehide', () => {
+                if (state.cloudSyncUrl && (state.cloudDirty || syncDebounceTimer)) {
+                    if (syncDebounceTimer) {
+                        clearTimeout(syncDebounceTimer);
+                        syncDebounceTimer = null;
+                    }
+                    pushCloudState({ keepalive: true });
                 }
             });
 
@@ -3651,6 +3701,15 @@
         // ==================== SINCRONIZARE AUTOMATĂ CLOUD (TELEFON <-> PC) ====================
         let syncDebounceTimer = null;
         let isCloudSyncBusy = false;
+        let isCloudPushInFlight = false;
+        let needAnotherPush = false;
+
+        const CLOUD_SETTINGS_KEYS = new Set([
+            'quitDate', 'phase', 'dailyCost', 'dailyJoints', 'cigLimit',
+            'quitReason', 'rewardGoal', 'wakeMode', 'stepTimes', 'exerciseLevel',
+            'tgToken', 'tgChatId', 'theme', 'fontSize', 'apiKey', 'geminiModel',
+            'healthProfile', 'aiMemorySummary'
+        ]);
 
         function setCloudSyncStatus(msg, isError = false) {
             const el = document.getElementById('cloud-sync-status');
@@ -3659,12 +3718,24 @@
             el.className = isError ? "text-[10px] font-mono text-red-400" : "text-[10px] font-mono text-emerald-400";
         }
 
+        function getBrowserTimezone() {
+            try {
+                return Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Bucharest";
+            } catch (e) {
+                return "Europe/Bucharest";
+            }
+        }
+
         function buildSyncPayload() {
+            const parsedQuitTs = state.quitDate ? new Date(state.quitDate).getTime() : NaN;
             return {
                 updatedAt: state.lastUpdated || Date.now(),
+                settingsUpdatedAt: state.settingsUpdatedAt || state.lastUpdated || Date.now(),
                 lastDate: state.lastDate,
                 lastDateYMD: state.lastDateYMD || getLocalDateYMD(),
                 quitDate: state.quitDate,
+                quitDateTs: Number.isNaN(parsedQuitTs) ? null : parsedQuitTs,
+                timezone: getBrowserTimezone(),
                 phase: state.phase,
                 dailyCost: state.dailyCost,
                 dailyJoints: state.dailyJoints,
@@ -3675,6 +3746,8 @@
                 wakeMode: state.wakeMode,
                 stepTimes: state.stepTimes,
                 stepsDone: state.stepsDone,
+                tgSentStepsToday: state.tgSentStepsToday || {},
+                tgSentStepsDate: state.tgSentStepsDate || getLocalDateYMD(),
                 exerciseLevel: state.exerciseLevel,
                 moveStats: state.moveStats,
                 tgToken: state.tgToken,
@@ -3708,8 +3781,10 @@
             };
         }
 
-        function applySyncedState(remote) {
+        function applySyncedState(remote, options = {}) {
             if (!remote || typeof remote !== 'object') return;
+            const preserveLocalSettings = Boolean(options.preserveLocalSettings);
+            const todayYMD = getLocalDateYMD();
             const keys = [
                 'lastDate', 'lastDateYMD', 'quitDate', 'phase', 'dailyCost', 'dailyJoints', 'cigLimit',
                 'cigsToday', 'lastCigTime', 'supps', 'wakeMode', 'stepTimes', 'stepsDone',
@@ -3722,6 +3797,7 @@
             ];
             keys.forEach(k => {
                 if (remote[k] === undefined || remote[k] === null) return;
+                if (preserveLocalSettings && CLOUD_SETTINGS_KEYS.has(k)) return;
                 state[k] = remote[k];
                 if (typeof remote[k] === 'object') {
                     localStorage.setItem(`reset_${k}`, JSON.stringify(remote[k]));
@@ -3729,8 +3805,30 @@
                     localStorage.setItem(`reset_${k}`, String(remote[k]));
                 }
             });
-            state.lastUpdated = parseInt(remote.updatedAt || Date.now(), 10);
-            localStorage.setItem('reset_lastUpdated', String(state.lastUpdated));
+
+            if (remote.lastDateYMD === todayYMD) {
+                state.lastDate = new Date().toDateString();
+                localStorage.setItem('reset_lastDate', state.lastDate);
+            }
+
+            if (remote.tgSentStepsToday && typeof remote.tgSentStepsToday === 'object' && (!remote.tgSentStepsDate || remote.tgSentStepsDate === todayYMD)) {
+                if (state.tgSentStepsDate !== todayYMD) {
+                    state.tgSentStepsToday = {};
+                    state.tgSentStepsDate = todayYMD;
+                }
+                state.tgSentStepsToday = Object.assign({}, state.tgSentStepsToday, remote.tgSentStepsToday);
+                localStorage.setItem('reset_tgSentStepsToday', JSON.stringify(state.tgSentStepsToday));
+                localStorage.setItem('reset_tgSentStepsDate', todayYMD);
+            }
+
+            if (!preserveLocalSettings) {
+                state.lastUpdated = parseInt(remote.updatedAt || Date.now(), 10);
+                state.settingsUpdatedAt = parseInt(remote.settingsUpdatedAt || remote.updatedAt || Date.now(), 10);
+                state.cloudDirty = false;
+                localStorage.setItem('reset_lastUpdated', String(state.lastUpdated));
+                localStorage.setItem('reset_settingsUpdatedAt', String(state.settingsUpdatedAt));
+                localStorage.setItem('reset_cloudDirty', '0');
+            }
 
             // Actualizare câmpuri Setări și UI complet
             if (document.getElementById('set-quit-date')) document.getElementById('set-quit-date').value = state.quitDate;
@@ -3777,27 +3875,58 @@
             updateDashboard();
         }
 
-        function markStateDirtyAndSync() {
-            state.lastUpdated = Date.now();
-            localStorage.setItem('reset_lastUpdated', String(state.lastUpdated));
-            if (!state.cloudSyncUrl || !navigator.onLine) return;
-            if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+        function markStateDirtyAndSync(immediate = false, isSettingsChange = false) {
+            const nowTs = Date.now();
+            state.lastUpdated = nowTs;
+            state.cloudDirty = true;
+            localStorage.setItem('reset_lastUpdated', String(nowTs));
+            localStorage.setItem('reset_cloudDirty', '1');
+            if (isSettingsChange) {
+                state.settingsUpdatedAt = nowTs;
+                localStorage.setItem('reset_settingsUpdatedAt', String(nowTs));
+            }
+            if (!state.cloudSyncUrl || !navigator.onLine) return Promise.resolve(false);
+            if (syncDebounceTimer) {
+                clearTimeout(syncDebounceTimer);
+                syncDebounceTimer = null;
+            }
+            if (immediate) {
+                return pushCloudState();
+            }
             syncDebounceTimer = setTimeout(() => {
+                syncDebounceTimer = null;
                 pushCloudState();
             }, 1200);
+            return Promise.resolve(true);
         }
 
-        async function pushCloudState() {
+        async function pushCloudState(opts = {}) {
             if (!state.cloudSyncUrl || !navigator.onLine) return false;
+            if (isCloudPushInFlight) {
+                needAnotherPush = true;
+                return false;
+            }
+            isCloudPushInFlight = true;
+            needAnotherPush = false;
+            const pushedAt = state.lastUpdated || Date.now();
             try {
                 setCloudSyncStatus("⏳ Se salvează în cloud...");
-                const res = await fetch(state.cloudSyncUrl, {
+                const bodyStr = JSON.stringify({ syncAction: "push", state: buildSyncPayload() });
+                const fetchOpts = {
                     method: "POST",
                     headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify({ syncAction: "push", state: buildSyncPayload() })
-                });
+                    body: bodyStr
+                };
+                if (opts.keepalive && bodyStr.length < 60000) {
+                    fetchOpts.keepalive = true;
+                }
+                const res = await fetch(state.cloudSyncUrl, fetchOpts);
                 const data = await res.json();
                 if (data && data.ok) {
+                    if ((state.lastUpdated || 0) <= pushedAt) {
+                        state.cloudDirty = false;
+                        localStorage.setItem('reset_cloudDirty', '0');
+                    }
                     const hhmm = new Date().toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
                     setCloudSyncStatus(`✅ Sincronizat (${hhmm})`);
                     return true;
@@ -3805,6 +3934,12 @@
                 setCloudSyncStatus("⚠️ Răspuns cloud invalid", true);
             } catch (e) {
                 setCloudSyncStatus("❌ Eroare sync cloud", true);
+            } finally {
+                isCloudPushInFlight = false;
+                if (needAnotherPush) {
+                    needAnotherPush = false;
+                    setTimeout(() => pushCloudState(), 250);
+                }
             }
             return false;
         }
@@ -3813,15 +3948,36 @@
             if (!state.cloudSyncUrl || !navigator.onLine || isCloudSyncBusy) return;
             isCloudSyncBusy = true;
             try {
+                if (syncDebounceTimer) {
+                    clearTimeout(syncDebounceTimer);
+                    syncDebounceTimer = null;
+                }
+                if (state.cloudDirty) {
+                    await pushCloudState();
+                }
+
                 const sep = state.cloudSyncUrl.includes('?') ? '&' : '?';
                 const res = await fetch(`${state.cloudSyncUrl}${sep}action=pull&t=${Date.now()}`);
                 const data = await res.json();
                 if (data && data.ok) {
-                    if (data.state && data.state.updatedAt) {
-                        if (data.state.updatedAt > (state.lastUpdated || 0)) {
-                            applySyncedState(data.state);
-                            const hhmm = new Date().toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
-                            setCloudSyncStatus(`✅ Preluat din cloud (${hhmm})`);
+                    const remote = data.state;
+                    const remoteUpdated = parseInt(remote?.updatedAt || 0, 10);
+                    const localUpdated = parseInt(state.lastUpdated || 0, 10);
+                    const remoteSettingsAt = parseInt(remote?.settingsUpdatedAt || remoteUpdated || 0, 10);
+                    const localSettingsAt = parseInt(state.settingsUpdatedAt || 0, 10);
+
+                    if (remote && remoteUpdated) {
+                        if (remoteUpdated > localUpdated) {
+                            if (localSettingsAt > remoteSettingsAt) {
+                                applySyncedState(remote, { preserveLocalSettings: true });
+                                await pushCloudState();
+                            } else {
+                                applySyncedState(remote);
+                                const hhmm = new Date().toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+                                setCloudSyncStatus(`✅ Preluat din cloud (${hhmm})`);
+                            }
+                        } else if (localUpdated > remoteUpdated || localSettingsAt > remoteSettingsAt || state.cloudDirty) {
+                            await pushCloudState();
                         } else {
                             const hhmm = new Date().toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
                             setCloudSyncStatus(`✅ La zi (${hhmm})`);
@@ -3834,6 +3990,7 @@
                 setCloudSyncStatus("⚠️ Cloud offline", true);
             } finally {
                 isCloudSyncBusy = false;
+                initialCloudSyncDone = true;
             }
         }
 
@@ -3841,7 +3998,7 @@
             haptic(30);
             const urlInput = document.getElementById('set-cloud-sync-url').value.trim();
             if (!urlInput) {
-                setCloudSyncStatus("❌ Lipește URL-ul /exec mai întâi!", true);
+                setCloudSyncStatus("❌ Lipește URL-ul Cloud mai întâi!", true);
                 return;
             }
             state.cloudSyncUrl = urlInput;
@@ -8328,34 +8485,159 @@ Structurează clar cu:
             });
         }
 
+        function shouldPwaHandleTelegramAuto() {
+            return Boolean(
+                state.tgToken &&
+                state.tgChatId &&
+                !state.cloudSyncUrl &&
+                !telegramHasActiveWebhook &&
+                !telegramWebhookConflict
+            );
+        }
+
+        async function checkTelegramWebhookStatus() {
+            if (!state.tgToken || !navigator.onLine) {
+                telegramWebhookChecked = true;
+                return telegramHasActiveWebhook;
+            }
+            if (state.cloudSyncUrl) {
+                telegramWebhookChecked = true;
+                return true;
+            }
+            try {
+                const info = await callTelegramAPI(state.tgToken, "getWebhookInfo");
+                telegramHasActiveWebhook = Boolean(info && info.url);
+                if (telegramHasActiveWebhook) {
+                    setCloudSyncStatus("⚠️ Bot activ pe webhook — adaugă URL-ul Cloud Sync", true);
+                }
+            } catch (e) {
+                // ignore transient errors
+            } finally {
+                telegramWebhookChecked = true;
+            }
+            return telegramHasActiveWebhook;
+        }
+
+        async function fetchCloudBotStatus(cloudUrl) {
+            const base = String(cloudUrl || state.cloudSyncUrl || "").trim();
+            if (!base) return null;
+            const isGas = base.includes('script.google.com');
+            let statusUrl = "";
+            if (isGas) {
+                const sep = base.includes('?') ? '&' : '?';
+                statusUrl = `${base}${sep}action=status&t=${Date.now()}`;
+            } else {
+                const u = new URL(base);
+                u.pathname = '/status';
+                u.search = `t=${Date.now()}`;
+                statusUrl = u.toString();
+            }
+            const res = await fetch(statusUrl);
+            const data = await res.json();
+            return data;
+        }
+
+        async function checkBotCloudStatus() {
+            haptic(25);
+            const urlInput = (document.getElementById('set-cloud-sync-url')?.value || state.cloudSyncUrl || "").trim();
+            if (!urlInput) {
+                setTgStatusMsg("❌ Completează mai întâi Link-ul de Sincronizare Automată (Cloudflare / Script URL)!", true);
+                return;
+            }
+            state.cloudSyncUrl = urlInput;
+            localStorage.setItem('reset_cloudSyncUrl', urlInput);
+
+            const btn = document.getElementById('btn-check-bot-status');
+            if (btn) btn.disabled = true;
+            setTgStatusMsg("⏳ Verific ce setări vede Botul în Cloud...");
+            try {
+                const st = await fetchCloudBotStatus(urlInput);
+                if (!st || !st.ok) {
+                    setTgStatusMsg("⚠️ Worker-ul nu a returnat un răspuns valid la /status. Asigură-te că ai dat Deploy cu cel mai nou cod din 'Script Cloud 24/7'.", true);
+                    return;
+                }
+                const whUrl = st.telegramWebhook?.url || "(nesetat — deschide /setup!)";
+                const botQuit = st.quitDate ? st.quitDate.replace("T", " ") : "(nesetat încă în cloud)";
+                const times = st.stepTimes ? `${st.stepTimes.morning || '-'} / ${st.stepTimes.noon || '-'} / ${st.stepTimes.calm || '-'} / ${st.stepTimes.night || '-'}` : "-";
+                const lines = [
+                    `☁️ Status Bot Cloud (${st.kvBound === false ? "❌ KV RESET_KV LIPSEȘTE!" : "✅ KV Activ"})`,
+                    `📅 Data opririi în Bot: ${botQuit}`,
+                    st.quitSummary ? `🧭 Stadiu calculat de Bot: ${st.quitSummary}` : null,
+                    `⏰ Orar pași în Bot: ${times}`,
+                    `🌍 Fus orar Bot: ${st.timezone || "-"} ${st.nowLocal ? `(acum: ${st.nowLocal})` : ""}`,
+                    `🔗 Webhook Telegram: ${whUrl}`
+                ].filter(Boolean);
+                const hasMismatch = st.quitDate && state.quitDate && st.quitDate !== state.quitDate;
+                if (hasMismatch) {
+                    lines.push(`⚠️ Atenție: În aplicație ai ${state.quitDate.replace("T", " ")}. Apasă "Sincronizează Acum" sau "Salvează Configurația"!`);
+                }
+                setTgStatusMsg(lines.join("\n"), st.kvBound === false || Boolean(hasMismatch));
+            } catch (err) {
+                setTgStatusMsg(`❌ Nu pot citi /status de la Cloud: ${err.message}`, true);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
         async function testTelegramCheckin() {
+            if (isSendingTelegramManual) return;
             const token = document.getElementById('set-tg-token').value.trim();
             const chatId = document.getElementById('set-tg-chatid').value.trim();
+            const cloudInput = (document.getElementById('set-cloud-sync-url')?.value || "").trim();
             if (!token || !chatId) {
                 setTgStatusMsg("❌ Completează Token-ul și Chat ID-ul mai întâi!", true);
                 return;
             }
+            isSendingTelegramManual = true;
+            const btn = document.getElementById('btn-test-tg');
+            if (btn) btn.disabled = true;
+
             state.tgToken = token;
             state.tgChatId = chatId;
             localStorage.setItem('reset_tgToken', token);
             localStorage.setItem('reset_tgChatId', chatId);
+            if (cloudInput) {
+                state.cloudSyncUrl = cloudInput;
+                localStorage.setItem('reset_cloudSyncUrl', cloudInput);
+            }
             updateTelegramBadges();
 
-            setTgStatusMsg("⏳ Trimit check-in-ul de test pe Telegram...");
+            setTgStatusMsg("⏳ Sincronizez cu Cloud-ul și trimit 1 mesaj de test pe Telegram...");
             try {
+                let cloudNote = "";
+                if (state.cloudSyncUrl) {
+                    const pushed = await pushCloudState();
+                    try {
+                        const botSt = await fetchCloudBotStatus(state.cloudSyncUrl);
+                        if (botSt && botSt.ok) {
+                            cloudNote = botSt.kvBound === false
+                                ? "\n❌ ATENȚIE: Cloudflare Worker NU are legat RESET_KV (botul nu reține setările)!"
+                                : `\n☁️ Bot Cloud sincronizat: data opririi = ${(botSt.quitDate || state.quitDate || '-').replace('T', ' ')}`;
+                        } else if (!pushed) {
+                            cloudNote = "\n⚠️ Nu am putut sincroniza cu Cloud Worker-ul.";
+                        }
+                    } catch (e) {
+                        cloudNote = pushed ? "\n☁️ Stare trimisă spre Cloud." : "\n⚠️ Eroare verificare Cloud Worker.";
+                    }
+                }
                 await sendStepCheckinTelegram(activeCheckinStep || 'morning');
-                setTgStatusMsg("✅ Mesaj cu butoane trimis pe Telegram! Verifică telefonul și apasă un buton.");
+                setTgStatusMsg(`✅ Mesaj de test trimis pe Telegram (1 mesaj)! Verifică telefonul.${cloudNote}`);
             } catch (err) {
                 setTgStatusMsg(`❌ Eroare la trimitere: ${err.message}`, true);
+            } finally {
+                isSendingTelegramManual = false;
+                if (btn) btn.disabled = false;
             }
         }
 
         async function sendCurrentStepToTelegram() {
+            if (isSendingTelegramManual) return;
             haptic(30);
             if (!state.tgToken || !state.tgChatId) {
                 switchTab('settings');
                 return;
             }
+            isSendingTelegramManual = true;
             const aiBox = document.getElementById('checkin-ai-response');
             aiBox.classList.remove('hidden');
             aiBox.innerText = "⏳ Trimit pasul curent pe Telegram...";
@@ -8364,21 +8646,38 @@ Structurează clar cu:
                 aiBox.innerText = "✈️ Check-in trimis pe Telegram! Răspunde direct acolo de pe buton sau din telefon.";
             } catch (e) {
                 aiBox.innerText = `❌ Eroare Telegram: ${e.message}`;
+            } finally {
+                isSendingTelegramManual = false;
             }
         }
 
         function checkScheduledCheckins() {
+            if (state.cloudSyncUrl && !initialCloudSyncDone) return;
+            if (!state.cloudSyncUrl && state.tgToken && !telegramWebhookChecked) return;
+
+            const todayYMD = getLocalDateYMD();
+            if (state.tgSentStepsDate !== todayYMD) {
+                state.tgSentStepsToday = {};
+                state.tgSentStepsDate = todayYMD;
+                localStorage.setItem('reset_tgSentStepsToday', JSON.stringify({}));
+                localStorage.setItem('reset_tgSentStepsDate', todayYMD);
+            }
+
             const now = new Date();
             const nowMins = now.getHours() * 60 + now.getMinutes();
             const order = ['morning', 'noon', 'calm', 'night'];
 
             for (const k of order) {
                 const targetMins = timeToMinutes(state.stepTimes[k]);
-                if (nowMins >= targetMins && nowMins <= targetMins + 180 && !state.stepsDone[k] && !state.tgSentStepsToday[k]) {
+                // Fereastră strictă de 15 minute (nu 3 ore!) ca PWA să nu trimită mesaje întârziate la redeschidere
+                if (nowMins >= targetMins && nowMins <= targetMins + 15 && !state.stepsDone[k] && !state.tgSentStepsToday[k]) {
                     state.tgSentStepsToday[k] = true;
+                    state.tgSentStepsDate = todayYMD;
                     localStorage.setItem('reset_tgSentStepsToday', JSON.stringify(state.tgSentStepsToday));
+                    localStorage.setItem('reset_tgSentStepsDate', todayYMD);
 
-                    if (state.tgToken && state.tgChatId && !state.cloudSyncUrl) {
+                    // Dacă există Bot Cloud 24/7 (cloudSyncUrl sau webhook activ), PWA NU trimite alarme automate pe Telegram!
+                    if (shouldPwaHandleTelegramAuto()) {
                         sendStepCheckinTelegram(k).catch(() => {});
                     }
                     if ('Notification' in window && Notification.permission === 'granted') {
@@ -8392,7 +8691,7 @@ Structurează clar cu:
         }
 
         async function pollTelegramUpdates() {
-            if (isPollingTelegram || !state.tgToken || !state.tgChatId || !navigator.onLine) return;
+            if (isPollingTelegram || !shouldPwaHandleTelegramAuto() || !navigator.onLine) return;
             isPollingTelegram = true;
             try {
                 const updates = await callTelegramAPI(state.tgToken, `getUpdates?offset=${state.tgLastUpdateId + 1}&timeout=0`);
@@ -8514,7 +8813,7 @@ Structurează clar cu:
             const tNi = document.getElementById('set-time-night').value || state.stepTimes.night || "20:30";
             const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Bucharest";
 
-            generatedCloudScripts.cf = `// === RESET NEURO v4.0 — CLOUDFLARE WORKER (MEMORIE + POZE + CHECK-IN ADAPTIV + SYNC) ===
+            generatedCloudScripts.cf = `// === RESET NEURO v4.7 — CLOUDFLARE WORKER (SYNC REAL-TIME + FUS ORAR EXACT + MEMORIE + POZE + CHECK-IN) ===
 const TG_TOKEN = "${tgToken}";
 const TG_CHAT_ID = "${tgChat}";
 const GEMINI_KEY = "${apiKey}";
@@ -8526,6 +8825,13 @@ const STEPS = [
   { key: "noon",    time: "${tN}", label: "🚕 Pauză Taxi", msg: "Pauza de prânz! Ai mâncat caserola + Krill Oil și ai făcut 2 min de extensii McKenzie lângă mașină pentru sciatică?" },
   { key: "calm",    time: "${tC}", label: "🏋️ După Tură", msg: "Ai terminat tura! Ai luat L-Theanină, ai făcut mersul pe jos și rutina ta pentru psoas, sciatică și postură?" },
   { key: "night",   time: "${tNi}", label: "🌙 Seara", msg: "E seară! Ai mâncat cina caldă și ai luat Magneziu + Inositol ca să dormi adânc și să te trezești odihnit?" }
+];
+
+const WORKER_SETTINGS_KEYS = [
+  "quitDate", "quitDateTs", "timezone", "phase", "dailyCost", "dailyJoints", "cigLimit",
+  "quitReason", "rewardGoal", "wakeMode", "stepTimes", "exerciseLevel",
+  "tgToken", "tgChatId", "theme", "fontSize", "apiKey", "geminiModel",
+  "healthProfile", "aiMemorySummary"
 ];
 
 const CORS = {
@@ -8552,12 +8858,26 @@ export default {
       const whRes = await fetch("https://api.telegram.org/bot" + TG_TOKEN + "/getWebhookInfo");
       const wh = await whRes.json();
       const st = await loadCloudState(env);
+      const activeTz = (st && st.timezone) || TIMEZONE;
+      const { todayStr, hmStr } = getNowParts(activeTz);
+      const temp = buildWorkerTemporalInfo(st, todayStr, hmStr);
       return new Response(JSON.stringify({
         ok: true,
+        version: "4.7",
         kvBound: Boolean(env.RESET_KV),
         hasGeminiKey: Boolean(GEMINI_KEY && !GEMINI_KEY.startsWith("PUNE_")),
         hasChatId: Boolean(TG_CHAT_ID && !TG_CHAT_ID.startsWith("PUNE_")),
+        timezone: activeTz,
+        nowLocal: todayStr + " " + hmStr,
+        quitDate: st.quitDate || null,
+        quitDateTs: st.quitDateTs || null,
+        quitSummary: temp.quitLine,
+        phase: st.phase || "1",
+        updatedAt: st.updatedAt || null,
+        settingsUpdatedAt: st.settingsUpdatedAt || null,
+        lastDateYMD: st.lastDateYMD || null,
         stepTimes: st.stepTimes || STEPS.reduce((a, s) => (a[s.key] = s.time, a), {}),
+        stepsDone: st.stepsDone || {},
         chatHistoryCount: Array.isArray(st.chatHistory) ? st.chatHistory.length : 0,
         telegramWebhook: wh.result || wh
       }, null, 2), {
@@ -8566,21 +8886,38 @@ export default {
     }
 
     if (request.method === "GET" && url.searchParams.get("action") === "pull") {
-      const raw = env.RESET_KV ? await env.RESET_KV.get("RESET_CLOUD_STATE") : null;
-      return new Response(JSON.stringify({ ok: true, state: raw ? JSON.parse(raw) : null }), {
+      const st = await loadCloudState(env);
+      const hasState = st && Object.keys(st).length > 0;
+      if (hasState && env.RESET_KV) {
+        const activeTz = st.timezone || TIMEZONE;
+        const { todayStr } = getNowParts(activeTz);
+        const sentFlags = Object.assign({}, (st.tgSentStepsDate === todayStr && st.tgSentStepsToday) ? st.tgSentStepsToday : {});
+        for (const s of STEPS) {
+          const already = await env.RESET_KV.get("sent_" + todayStr + "_" + s.key);
+          if (already) sentFlags[s.key] = true;
+        }
+        st.tgSentStepsToday = sentFlags;
+        st.tgSentStepsDate = todayStr;
+      }
+      return new Response(JSON.stringify({ ok: true, state: hasState ? st : null }), {
         headers: { "Content-Type": "application/json", ...CORS }
       });
     }
 
     if (request.method === "GET") {
-      return new Response("⚡ RESET Bot 24/7 v4.0 (Cloudflare) este activ!", { headers: CORS });
+      return new Response("⚡ RESET Bot 24/7 v4.7 (Cloudflare) este activ!", { headers: CORS });
     }
 
     if (request.method === "POST") {
       const body = await request.json();
       if (body.syncAction === "push" && body.state) {
-        if (env.RESET_KV) await env.RESET_KV.put("RESET_CLOUD_STATE", JSON.stringify(body.state));
-        return new Response(JSON.stringify({ ok: true, savedAt: body.state.updatedAt }), {
+        const merged = await mergeAndSavePushState(env, body.state);
+        return new Response(JSON.stringify({
+          ok: true,
+          savedAt: merged.updatedAt,
+          settingsUpdatedAt: merged.settingsUpdatedAt,
+          quitDate: merged.quitDate || null
+        }), {
           headers: { "Content-Type": "application/json", ...CORS }
         });
       }
@@ -8603,16 +8940,50 @@ export default {
   }
 };
 
-function getNowParts() {
+function getNowParts(tzOverride) {
+  const tz = tzOverride || TIMEZONE;
   const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hour12: false
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
   }).formatToParts(new Date());
   const getP = (t) => fmt.find(p => p.type === t)?.value || "00";
+  const hh = Number(getP("hour")) % 24;
+  const mm = Number(getP("minute"));
   const todayStr = getP("year") + "-" + getP("month") + "-" + getP("day");
-  const hmStr = getP("hour") + ":" + getP("minute");
-  const curMins = parseInt(getP("hour"), 10) * 60 + parseInt(getP("minute"), 10);
-  return { todayStr, hmStr, curMins };
+  const hmStr = String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
+  const curMins = hh * 60 + mm;
+  return { todayStr, hmStr, curMins, tz };
+}
+
+function parseLocalDateTimeInZone(isoLocal, timeZone) {
+  const m = String(isoLocal || "").match(/^(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2})/);
+  if (!m) return NaN;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]), h = Number(m[4]), mi = Number(m[5]);
+  const utcGuess = Date.UTC(y, mo - 1, d, h, mi, 0);
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timeZone || TIMEZONE,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+    }).formatToParts(new Date(utcGuess));
+    const gp = (t) => Number(parts.find(p => p.type === t)?.value || 0);
+    const asUtc = Date.UTC(gp("year"), gp("month") - 1, gp("day"), gp("hour") % 24, gp("minute"), gp("second"));
+    return utcGuess - (asUtc - utcGuess);
+  } catch (e) {
+    return utcGuess;
+  }
+}
+
+function getQuitDateMs(st, tzOverride) {
+  if (!st) return NaN;
+  if (typeof st.quitDateTs === "number" && !isNaN(st.quitDateTs) && st.quitDateTs > 0) {
+    return st.quitDateTs;
+  }
+  if (!st.quitDate) return NaN;
+  const parsed = parseLocalDateTimeInZone(st.quitDate, st.timezone || tzOverride || TIMEZONE);
+  if (!isNaN(parsed)) return parsed;
+  const fallback = new Date(st.quitDate).getTime();
+  return isNaN(fallback) ? NaN : fallback;
 }
 
 async function loadCloudState(env) {
@@ -8621,24 +8992,105 @@ async function loadCloudState(env) {
   try { return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
 }
 
-async function saveCloudState(env, st) {
+async function saveCloudState(env, st, touchSettings) {
   if (!env.RESET_KV || !st) return;
-  st.updatedAt = Date.now();
+  const nowTs = Date.now();
+  st.updatedAt = nowTs;
+  if (touchSettings) st.settingsUpdatedAt = nowTs;
   await env.RESET_KV.put("RESET_CLOUD_STATE", JSON.stringify(st));
+}
+
+function ensureWorkerTodayState(st, todayStr) {
+  if (!st) return st;
+  if (st.lastDateYMD && st.lastDateYMD !== todayStr) {
+    st.cigsToday = 0;
+    st.cravingVictoriesToday = 0;
+    st.supps = { morning: false, noon: false, calm: false, night: false };
+    st.stepsDone = { morning: false, noon: false, calm: false, night: false };
+    st.tgSentStepsToday = {};
+    st.tgSentStepsDate = todayStr;
+    st.todayExternalMetrics = [];
+    st.mealsEatenToday = [];
+    st.sosLogsToday = [];
+    if (st.moveStats && typeof st.moveStats === "object") {
+      st.moveStats.walkMinsToday = 0;
+      st.moveStats.taxiBreaksToday = 0;
+      st.moveStats.workoutDoneToday = false;
+      st.moveStats.completedExercises = {};
+      st.moveStats.completedWorkoutsToday = [];
+    }
+    st.lastDateYMD = todayStr;
+  } else if (!st.lastDateYMD) {
+    st.lastDateYMD = todayStr;
+  }
+  return st;
+}
+
+async function mergeAndSavePushState(env, incoming) {
+  const existing = await loadCloudState(env);
+  const existingSettingsAt = Number(existing.settingsUpdatedAt || 0);
+  const incomingSettingsAt = Number(incoming.settingsUpdatedAt || incoming.updatedAt || Date.now());
+  const merged = Object.assign({}, existing, incoming);
+
+  if (existingSettingsAt > 0 && incomingSettingsAt < existingSettingsAt) {
+    for (const k of WORKER_SETTINGS_KEYS) {
+      if (existing[k] !== undefined) merged[k] = existing[k];
+    }
+    merged.settingsUpdatedAt = existingSettingsAt;
+  } else {
+    merged.settingsUpdatedAt = incomingSettingsAt;
+  }
+
+  // Merge mesaje chat din ambele surse fără pierdere
+  const histA = Array.isArray(existing.chatHistory) ? existing.chatHistory : [];
+  const histB = Array.isArray(incoming.chatHistory) ? incoming.chatHistory : [];
+  const seenMsg = new Set();
+  const combinedHist = [];
+  for (const m of histA.concat(histB)) {
+    if (!m || !m.role) continue;
+    const sig = String(m.ts || 0) + "|" + m.role + "|" + String(m.content || "").slice(0, 80);
+    if (!seenMsg.has(sig)) {
+      seenMsg.add(sig);
+      combinedHist.push(m);
+    }
+  }
+  combinedHist.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  merged.chatHistory = combinedHist.slice(-20);
+
+  const activeTz = merged.timezone || TIMEZONE;
+  const { todayStr } = getNowParts(activeTz);
+  const mergedSent = Object.assign(
+    {},
+    (existing.tgSentStepsDate === todayStr && existing.tgSentStepsToday) ? existing.tgSentStepsToday : {},
+    (incoming.tgSentStepsDate === todayStr && incoming.tgSentStepsToday) ? incoming.tgSentStepsToday : {}
+  );
+  if (env.RESET_KV) {
+    for (const s of STEPS) {
+      const already = await env.RESET_KV.get("sent_" + todayStr + "_" + s.key);
+      if (already) mergedSent[s.key] = true;
+    }
+  }
+  merged.tgSentStepsToday = mergedSent;
+  merged.tgSentStepsDate = todayStr;
+  merged.updatedAt = Math.max(Number(existing.updatedAt || 0), Number(incoming.updatedAt || Date.now()));
+
+  if (env.RESET_KV) {
+    await env.RESET_KV.put("RESET_CLOUD_STATE", JSON.stringify(merged));
+  }
+  return merged;
 }
 
 function buildWorkerTemporalInfo(st, todayStr, hmStr) {
   const daysRo = ["Duminică", "Luni", "Marți", "Miercuri", "Joi", "Vineri", "Sâmbătă"];
   const nowParts = todayStr.split("-").map(Number);
-  const base = new Date(nowParts[0], nowParts[1] - 1, nowParts[2]);
+  const base = new Date(Date.UTC(nowParts[0], nowParts[1] - 1, nowParts[2]));
   const calLines = [];
   for (let i = 0; i <= 7; i++) {
-    const d = new Date(base);
-    d.setDate(base.getDate() + i);
+    const d = new Date(base.getTime() + i * 86400000);
     const lbl = i === 0 ? "Azi" : (i === 1 ? "Mâine" : (i === 2 ? "Poimâine" : "Peste " + i + " zile"));
-    const dd = String(d.getDate()).padStart(2, "0");
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    calLines.push(lbl + " = " + daysRo[d.getDay()] + " " + dd + "." + mm);
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    calLines.push(lbl + " = " + daysRo[d.getUTCDay()] + " " + dd + "." + mm);
   }
   const [hh, mm] = (hmStr || "12:00").split(":").map(Number);
   const nowMins = hh * 60 + mm;
@@ -8653,21 +9105,23 @@ function buildWorkerTemporalInfo(st, todayStr, hmStr) {
 
   let quitLine = "Faza activă: " + ((st && st.phase === "2") ? "Faza 2 Total Clean" : "Faza 1 Zero THC");
   if (st && st.quitDate) {
-    const qd = new Date(st.quitDate);
-    if (!isNaN(qd.getTime())) {
-      const diffMs = qd.getTime() - Date.now();
+    const quitMs = getQuitDateMs(st, st.timezone || TIMEZONE);
+    if (!isNaN(quitMs)) {
+      const diffMs = quitMs - Date.now();
+      const niceQuit = String(st.quitDate).replace("T", " ");
       if (diffMs > 0) {
         const hrs = Math.ceil(diffMs / 3600000);
         const days = Math.ceil(diffMs / 86400000);
-        quitLine = "MOD PREGĂTIRE (FAZA 0 — ÎNCĂ NU S-A OPRIT DIN THC!): Oprirea este programată pe " + st.quitDate.replace("T", " ") + " (peste ~" + days + " zile / " + hrs + " ore).";
+        quitLine = "MOD PREGĂTIRE (FAZA 0 — ÎNCĂ NU S-A OPRIT DIN THC!): Oprirea este programată pe " + niceQuit + " (peste ~" + days + " zile / " + hrs + " ore).";
       } else {
         const cleanDays = Math.floor(Math.abs(diffMs) / 86400000) + 1;
-        quitLine = "ZIUA " + cleanDays + " fără THC (oprit pe " + st.quitDate.replace("T", " ") + ").";
+        const cleanHours = (Math.abs(diffMs) / 3600000).toFixed(1);
+        quitLine = "ZIUA " + cleanDays + " fără THC (" + cleanHours + " ore curat; oprit pe " + niceQuit + ").";
       }
     }
   }
   return {
-    header: daysRo[base.getDay()] + ", " + todayStr + " ora " + hmStr + " | Moment zi: " + dayPart,
+    header: daysRo[base.getUTCDay()] + ", " + todayStr + " ora " + hmStr + " | Moment zi: " + dayPart,
     calendar: calLines.join(" | "),
     quitLine
   };
@@ -8709,7 +9163,7 @@ function buildWorkerSystemPrompt(st, todayStr, hmStr) {
     : "încă fără zile arhivate";
 
   return "Ești cel mai bun prieten și camaradul meu pragmatic în renunțarea la THC și tutun. Vorbim în română, cald, direct și fără clișee.\\n\\n"
-    + "TIMP & CALENDAR:\\n- Acum: " + temp.header + "\\n- Harta 7 zile: " + temp.calendar + "\\n- " + temp.quitLine + "\\n\\n"
+    + "TIMP & CALENDAR (SURSĂ OFICIALĂ DIN SETĂRI):\\n- Acum: " + temp.header + "\\n- Harta 7 zile: " + temp.calendar + "\\n- " + temp.quitLine + "\\n\\n"
     + "PROFIL REAL & OBIECTIV:\\n- Ancora mea: " + (quitReason || "Minte clară și control total") + "\\n- Job & Stil: " + life + "\\n- Condiții fizice: " + cond + "\\n- Restricții & preferințe: " + rest + notes + mem + "\\n\\n"
     + "ISTORIC RECENT:\\n" + histTxt + "\\n\\n"
     + "AZI (" + todayStr + "):\\n- Pași/Suplimente bifate azi: " + (doneKeys || "niciunul încă")
@@ -8719,14 +9173,29 @@ function buildWorkerSystemPrompt(st, todayStr, hmStr) {
     + "\\n- Mese mâncate azi: " + meals
     + "\\n- Țigări azi: " + cigs + " | SOS azi: " + sos + "\\n\\n"
     + "REGULI:\\n"
-    + "1. Respectă strict ora și data de azi! Nu trimite utilizatorul la culcare la 18:40 și ține cont că mesajele vechi din istoric au alt timestamp.\\n"
+    + "1. Respectă STRICT ora, data de azi și DATA OPRIRII din secțiunea TIMP & CALENDAR! Aceasta are prioritate absolută față de orice altă dată menționată în mesaje vechi din istoric sau memorie.\\n"
     + "2. Dacă este în Faza 0 (încă nu s-a oprit), NU spune că e în sevraj de abstinență; ajută-l cu reducere treptată (tapering), NAC+Magneziu, planuri Dacă→Atunci și deblocare psoas până la data stabilită.\\n"
-    + "3. Dacă trimit o poză (mâncare, ingrediente, rețetă, exercițiu) sau un fapt nou important, pune la final [MEMORIE: rezumat max 180 car]\\n"
-    + "4. Fii scurt și percutant (2-3 paragrafe).";
+    + "3. Dacă utilizatorul cere explicit să schimbi data/ora opririi din chat, pune la final [SET_QUIT_DATE: YYYY-MM-DDTHH:mm].\\n"
+    + "4. Dacă trimit o poză (mâncare, ingrediente, rețetă, exercițiu) sau un fapt nou important, pune la final [MEMORIE: rezumat max 180 car]\\n"
+    + "5. Fii scurt și percutant (2-3 paragrafe).";
 }
 
 function extractAndApplyMemory(st, rawReply, todayStr, hmStr) {
-  let clean = rawReply;
+  let clean = String(rawReply || "");
+  let touchedSettings = false;
+
+  const qm = clean.match(/\\[SET_QUIT_DATE:\\s*(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2})\\]/i);
+  clean = clean.replace(/\\[SET_QUIT_DATE:\\s*[^\\]]+\\]/gi, "").trim();
+  if (qm && qm[1]) {
+    const iso = qm[1].trim().replace(" ", "T");
+    const ts = parseLocalDateTimeInZone(iso, (st && st.timezone) || TIMEZONE);
+    if (!isNaN(ts)) {
+      st.quitDate = iso;
+      st.quitDateTs = ts;
+      touchedSettings = true;
+    }
+  }
+
   const m = clean.match(/\\[MEMORIE:\\s*([\\s\\S]+?)\\]/i);
   clean = clean.replace(/\\[MEMORIE:\\s*[\\s\\S]+?\\]/gi, "").trim();
   if (m && m[1]) {
@@ -8739,12 +9208,14 @@ function extractAndApplyMemory(st, rawReply, todayStr, hmStr) {
     const comb = prev ? prev + "\\n" + entry : entry;
     st.aiMemorySummary = comb.length > 1000 ? comb.slice(-1000) : comb;
   }
-  return clean;
+  return { cleanReply: clean, touchedSettings };
 }
 
 async function handleTelegramUpdate(body, env) {
-  const { todayStr, hmStr } = getNowParts();
   const st = await loadCloudState(env);
+  const activeTz = (st && st.timezone) || TIMEZONE;
+  const { todayStr, hmStr } = getNowParts(activeTz);
+  ensureWorkerTodayState(st, todayStr);
 
   if (body.callback_query) {
     const cb = body.callback_query;
@@ -8760,7 +9231,7 @@ async function handleTelegramUpdate(body, env) {
       st.stepsDone[stepKey] = true;
       st.supps[stepKey] = true;
       st.lastDateYMD = todayStr;
-      await saveCloudState(env, st);
+      await saveCloudState(env, st, false);
       await sendTg("🔥 Bravo, camarade! Pas bifat și sincronizat! Ține ritmul curat azi.", null, chatId);
     } else if (action === "step_enc") {
       const sys = buildWorkerSystemPrompt(st, todayStr, hmStr);
@@ -8777,7 +9248,7 @@ async function handleTelegramUpdate(body, env) {
 
   const text = (body.message.text || body.message.caption || "").trim();
   if (text === "/start") {
-    await sendTg("Salut, camarade! Botul RESET Neuro 24/7 (Cloudflare) este activ. Îmi poți scrie oricând ai o poftă, trimite /plan pentru analiza 360° sau trimite poze (mâncare, rețete, exerciții)!", null, incomingChatId);
+    await sendTg("Salut, camarade! Botul RESET Neuro 24/7 v4.7 (Cloudflare) este activ. Îmi poți scrie oricând ai o poftă, trimite /plan pentru analiza 360° sau trimite poze (mâncare, rețete, exerciții)!", null, incomingChatId);
     return;
   }
 
@@ -8792,7 +9263,7 @@ async function handleTelegramUpdate(body, env) {
   const sys = buildWorkerSystemPrompt(st, todayStr, hmStr);
   const hist = Array.isArray(st.chatHistory) ? st.chatHistory.slice(-10) : [];
   const contents = hist.map(m => {
-    const tStr = m.ts ? new Date(m.ts).toLocaleTimeString("ro-RO", { timeZone: TIMEZONE, hour: "2-digit", minute: "2-digit" }) : "";
+    const tStr = m.ts ? new Date(m.ts).toLocaleTimeString("ro-RO", { timeZone: activeTz, hour: "2-digit", minute: "2-digit" }) : "";
     const prefix = tStr ? "[" + tStr + "] " : "";
     return {
       role: m.role === "assistant" ? "model" : "user",
@@ -8810,7 +9281,7 @@ async function handleTelegramUpdate(body, env) {
 
   try {
     const rawReply = await askGeminiWithHistory(sys, contents);
-    const cleanReply = extractAndApplyMemory(st, rawReply, todayStr, hmStr);
+    const { cleanReply, touchedSettings } = extractAndApplyMemory(st, rawReply, todayStr, hmStr);
 
     const nowTs = Date.now();
     st.chatHistory = Array.isArray(st.chatHistory) ? st.chatHistory : [];
@@ -8818,7 +9289,7 @@ async function handleTelegramUpdate(body, env) {
     st.chatHistory.push({ role: "assistant", content: cleanReply, ts: nowTs });
     if (st.chatHistory.length > 20) st.chatHistory = st.chatHistory.slice(-20);
     st.lastDateYMD = todayStr;
-    await saveCloudState(env, st);
+    await saveCloudState(env, st, touchedSettings);
 
     await sendTg(cleanReply, null, incomingChatId);
   } catch (err) {
@@ -8848,22 +9319,29 @@ async function downloadTelegramPhotoAsPart(fileId) {
 }
 
 async function runScheduledCheckins(env) {
-  const { todayStr, hmStr, curMins } = getNowParts();
   const st = await loadCloudState(env);
-  const isTodayState = st && st.lastDateYMD === todayStr;
+  const activeTz = (st && st.timezone) || TIMEZONE;
+  const { todayStr, hmStr, curMins } = getNowParts(activeTz);
+  ensureWorkerTodayState(st, todayStr);
+  let stateModified = false;
 
   for (const s of STEPS) {
     const stepTimeStr = (st && st.stepTimes && st.stepTimes[s.key]) ? st.stepTimes[s.key] : s.time;
     const [hh, mm] = stepTimeStr.split(":").map(Number);
     const targetMins = hh * 60 + mm;
     const sentKey = "sent_" + todayStr + "_" + s.key;
-    const already = env.RESET_KV ? await env.RESET_KV.get(sentKey) : null;
+    const alreadyKv = env.RESET_KV ? await env.RESET_KV.get(sentKey) : null;
+    const alreadyState = st.tgSentStepsDate === todayStr && st.tgSentStepsToday && st.tgSentStepsToday[s.key] === true;
 
-    if (curMins >= targetMins && curMins <= targetMins + 25 && !already) {
+    if (curMins >= targetMins && curMins <= targetMins + 25 && !alreadyKv && !alreadyState) {
       if (env.RESET_KV) await env.RESET_KV.put(sentKey, "1", { expirationTtl: 172800 });
+      st.tgSentStepsToday = Object.assign({}, (st.tgSentStepsDate === todayStr && st.tgSentStepsToday) ? st.tgSentStepsToday : {});
+      st.tgSentStepsToday[s.key] = true;
+      st.tgSentStepsDate = todayStr;
+      stateModified = true;
 
       // Dacă pasul a fost deja bifat azi în aplicație, sărim peste alarmă!
-      if (isTodayState && st.stepsDone && st.stepsDone[s.key] === true) {
+      if (st.stepsDone && st.stepsDone[s.key] === true) {
         continue;
       }
 
@@ -8873,19 +9351,23 @@ async function runScheduledCheckins(env) {
           const sys = buildWorkerSystemPrompt(st, todayStr, hmStr);
           const aiMsg = await askGeminiWithHistory(sys, [{
             role: "user",
-            parts: [{ text: "Generează mesajul scurt de check-in (2-3 propoziții) pentru pasul " + s.label + " (ora " + s.time + "). Adaptează-l la ce am făcut azi și în ultimele zile, la măsurătorile din poze și profilul meu medical. Întrebarea de bază era: " + s.msg }]
+            parts: [{ text: "Generează mesajul scurt de check-in (2-3 propoziții) pentru pasul " + s.label + " (ora " + stepTimeStr + "). Adaptează-l la stadiul actual (Faza 0 vs Ziua X), la ce am făcut azi și profilul meu medical. Întrebarea de bază era: " + s.msg }]
           }]);
           if (aiMsg && !aiMsg.startsWith("❌")) messageText = aiMsg;
         } catch (e) {}
       }
 
-      await sendTg(s.label + "\\n\\n" + messageText, {
+      await sendTg(s.label + " (" + stepTimeStr + ")\\n\\n" + messageText, {
         inline_keyboard: [[
           { text: "✅ Am făcut pasul!", callback_data: "step_done:" + s.key },
           { text: "💪 Nu încă, încurajează-mă!", callback_data: "step_enc:" + s.key }
         ]]
       });
     }
+  }
+
+  if (stateModified && env.RESET_KV && Object.keys(st).length > 0) {
+    await env.RESET_KV.put("RESET_CLOUD_STATE", JSON.stringify(st));
   }
 }
 
@@ -8930,7 +9412,7 @@ async function askGeminiWithHistory(systemPrompt, contents) {
   return "❌ Eroare AI: " + (lastErr || "nu am primit răspuns de la Gemini.");
 }`;
 
-            generatedCloudScripts.gas = `// === RESET NEURO v4.0 — GOOGLE APPS SCRIPT ===
+            generatedCloudScripts.gas = `// === RESET NEURO v4.7 — GOOGLE APPS SCRIPT (CITIRE DINAMICĂ SETĂRI + SYNC) ===
 const TG_TOKEN = "${tgToken}";
 const TG_CHAT_ID = "${tgChat}";
 const GEMINI_KEY = "${apiKey}";
@@ -8944,19 +9426,59 @@ const STEPS = [
   { key: "night",   time: "${tNi}", label: "🌙 Seara", msg: "E seară! Ai mâncat cina caldă și ai luat Magneziu + Inositol ca să dormi adânc și să te trezești odihnit?" }
 ];
 
+function loadGasState() {
+  const raw = PropertiesService.getScriptProperties().getProperty("RESET_CLOUD_STATE");
+  try { return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+}
+
+function saveGasState(st) {
+  PropertiesService.getScriptProperties().setProperty("RESET_CLOUD_STATE", JSON.stringify(st));
+}
+
+function buildGasSystemPrompt(st) {
+  const now = new Date();
+  const tz = Session.getScriptTimeZone();
+  const todayStr = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+  const hmStr = Utilities.formatDate(now, tz, "HH:mm");
+  let quitLine = "Faza activă: " + ((st && st.phase === "2") ? "Faza 2 Total Clean" : "Faza 1 Zero THC");
+  if (st && st.quitDate) {
+    const qMs = (typeof st.quitDateTs === "number" && !isNaN(st.quitDateTs)) ? st.quitDateTs : new Date(st.quitDate).getTime();
+    if (!isNaN(qMs)) {
+      const diffMs = qMs - Date.now();
+      const nice = String(st.quitDate).replace("T", " ");
+      if (diffMs > 0) {
+        quitLine = "MOD PREGĂTIRE (FAZA 0): Oprirea este programată pe " + nice + " (peste ~" + Math.ceil(diffMs / 86400000) + " zile).";
+      } else {
+        quitLine = "ZIUA " + (Math.floor(Math.abs(diffMs) / 86400000) + 1) + " fără THC (oprit pe " + nice + ").";
+      }
+    }
+  }
+  const hp = (st && st.healthProfile) || {};
+  const mem = st && st.aiMemorySummary ? "\\nMemorie: " + st.aiMemorySummary : "";
+  return "Ești camaradul meu pragmatic în renunțarea la THC și tutun. Răspunde scurt, cald și direct în română.\\n"
+    + "Acum: " + todayStr + " ora " + hmStr + "\\n"
+    + quitLine + " (Aceasta este sursa oficială din Setări!)\\n"
+    + "Profil: " + (hp.lifestyle || "Taximetrist 8-10h/zi") + " | " + (hp.conditions || "psoas drept tensionat, sciatică stânga") + mem;
+}
+
 function checkScheduleAndNotify() {
   const props = PropertiesService.getScriptProperties();
+  const st = loadGasState();
   const now = new Date();
-  const todayStr = Utilities.formatDate(now, Session.getScriptTimeZone(), "yyyy-MM-dd");
+  const tz = Session.getScriptTimeZone();
+  const todayStr = Utilities.formatDate(now, tz, "yyyy-MM-dd");
   const curMins = now.getHours() * 60 + now.getMinutes();
+  const isToday = st && st.lastDateYMD === todayStr;
 
   STEPS.forEach(s => {
-    const [hh, mm] = s.time.split(":").map(Number);
+    const stepTimeStr = (st && st.stepTimes && st.stepTimes[s.key]) ? st.stepTimes[s.key] : s.time;
+    const [hh, mm] = stepTimeStr.split(":").map(Number);
     const targetMins = hh * 60 + mm;
     const sentKey = "sent_" + todayStr + "_" + s.key;
     if (curMins >= targetMins && curMins <= targetMins + 25 && !props.getProperty(sentKey)) {
       props.setProperty(sentKey, "1");
-      sendTg(s.label + "\\n\\n" + s.msg, {
+      if (isToday && st.stepsDone && st.stepsDone[s.key] === true) return;
+      sendTg(s.label + " (" + stepTimeStr + ")\\n\\n" + s.msg, {
         inline_keyboard: [[
           { text: "✅ Am făcut pasul!", callback_data: "step_done:" + s.key },
           { text: "💪 Nu încă, încurajează-mă!", callback_data: "step_enc:" + s.key }
@@ -8973,7 +9495,21 @@ function doGet(e) {
     return ContentService.createTextOutput(JSON.stringify({ ok: true, state: raw ? JSON.parse(raw) : null }))
       .setMimeType(ContentService.MimeType.JSON);
   }
-  return ContentService.createTextOutput("RESET Bot 24/7 & Cloud Sync este activ!");
+  if (action === "status") {
+    const st = loadGasState();
+    const tz = Session.getScriptTimeZone();
+    return ContentService.createTextOutput(JSON.stringify({
+      ok: true,
+      kvBound: true,
+      timezone: tz,
+      nowLocal: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd HH:mm"),
+      quitDate: st.quitDate || null,
+      phase: st.phase || "1",
+      stepTimes: st.stepTimes || null,
+      updatedAt: st.updatedAt || null
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+  return ContentService.createTextOutput("RESET Bot 24/7 v4.7 & Cloud Sync este activ!");
 }
 
 function doPost(e) {
@@ -8992,26 +9528,25 @@ function doPost(e) {
       method: "post", contentType: "application/json", payload: JSON.stringify({ callback_query_id: cb.id })
     });
     const [action, stepKey] = (cb.data || "").split(":");
+    const st = loadGasState();
     if (action === "step_done") {
       try {
-        const raw = props.getProperty("RESET_CLOUD_STATE");
-        if (raw) {
-          const st = JSON.parse(raw);
-          if (!st.stepsDone) st.stepsDone = {};
-          if (!st.supps) st.supps = {};
-          st.stepsDone[stepKey] = true;
-          st.supps[stepKey] = true;
-          st.updatedAt = Date.now();
-          props.setProperty("RESET_CLOUD_STATE", JSON.stringify(st));
-        }
+        if (!st.stepsDone) st.stepsDone = {};
+        if (!st.supps) st.supps = {};
+        st.stepsDone[stepKey] = true;
+        st.supps[stepKey] = true;
+        st.lastDateYMD = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+        st.updatedAt = Date.now();
+        saveGasState(st);
       } catch (err) {}
       sendTg("🔥 Bravo, camarade! Pas bifat și sincronizat în aplicație! Ține ritmul curat azi.");
     } else if (action === "step_enc") {
-      const reply = askGemini("Nu am făcut încă pasul " + stepKey + ". Sunt taximetrist 8-10h/zi cu psoas drept tensionat și sciatică stânga. Încurajează-mă cald fără reproșuri și dă-mi o micro-acțiune de 60 secunde.");
+      const reply = askGemini("Nu am făcut încă pasul " + stepKey + ". Încurajează-mă cald fără reproșuri și dă-mi o micro-acțiune de 60 secunde.", st);
       sendTg("💪 " + reply);
     }
   } else if (body.message && body.message.text && String(body.message.chat.id) === String(TG_CHAT_ID)) {
-    const reply = askGemini(body.message.text);
+    const st = loadGasState();
+    const reply = askGemini(body.message.text, st);
     sendTg(reply);
   }
   return ContentService.createTextOutput("OK");
@@ -9025,9 +9560,9 @@ function sendTg(text, replyMarkup) {
   });
 }
 
-function askGemini(userText) {
+function askGemini(userText, st) {
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODEL + ":generateContent?key=" + GEMINI_KEY;
-  const sys = "Ești camaradul meu pragmatic în renunțarea la THC și tutun. Sunt taximetrist 8-10h/zi, am psoas drept tensionat și sciatică pe stânga, gătesc cu Instant Pot/Airfryer/Blender. Răspunde scurt, cald și încurajator în română.";
+  const sys = buildGasSystemPrompt(st || loadGasState());
   const res = UrlFetchApp.fetch(url, {
     method: "post", contentType: "application/json",
     payload: JSON.stringify({ systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts: [{ text: userText }] }] })
@@ -9054,7 +9589,7 @@ function setWebhook() {
             navigator.clipboard?.writeText(area.value).catch(() => {
                 document.execCommand('copy');
             });
-            alert("✅ Scriptul a fost copiat! Lipește-l în script.google.com.");
+            alert("✅ Codul a fost copiat! Lipește-l în Cloudflare Worker (Edit code → Deploy) sau Google Apps Script.");
         }
 
         function applyWakeMode(mode) {
@@ -9073,7 +9608,7 @@ function setWebhook() {
             localStorage.setItem('reset_stepTimes', JSON.stringify(state.stepTimes));
             updateWakeModeButtons();
             renderCheckinCard();
-            markStateDirtyAndSync();
+            markStateDirtyAndSync(true, true);
         }
 
         function updateWakeModeButtons() {
@@ -9641,8 +10176,8 @@ function setWebhook() {
             if (qInp) qInp.value = nowIso;
             closeModal('lapse-recovery-modal');
             updateDashboard();
-            markStateDirtyAndSync();
-            showToast('🔄 Cronometru resetat. O luăm pas cu pas!');
+            markStateDirtyAndSync(true, true);
+            showToast('🔄 Cronometru resetat și sincronizat. O luăm pas cu pas!');
         }
 
         function askCamaradAfterLapse() {
@@ -10102,6 +10637,7 @@ REGULI STRICTE DE RĂSPUNS:
                     const qInp = document.getElementById('set-quit-date');
                     if (qInp) qInp.value = iso;
                     if (typeof updateDashboard === 'function') updateDashboard();
+                    markStateDirtyAndSync(true, true);
                     showToast(`📅 Data opririi a fost actualizată: ${iso.replace('T', ' ')}`);
                 }
             }
@@ -10324,7 +10860,7 @@ Te rog să incluzi clar:
             }
         }
 
-        function saveSettings() {
+        async function saveSettings() {
             haptic(50);
             state.quitDate = document.getElementById('set-quit-date').value;
             state.phase = document.getElementById('set-phase').value;
@@ -10382,8 +10918,25 @@ Te rog să incluzi clar:
             renderAnchorAndReward();
             renderCheckinCard();
             updateDashboard();
-            markStateDirtyAndSync();
             switchTab('dash');
+
+            if (!state.cloudSyncUrl) {
+                markStateDirtyAndSync(false, true);
+                if (state.tgToken) {
+                    showToast('⚠️ Salvat local. Adaugă Link-ul Cloud Sync în Setări ca Botul Telegram să vadă modificarea!');
+                } else {
+                    showToast('✅ Setările au fost salvate!');
+                }
+                return;
+            }
+
+            showToast('⏳ Se salvează și se sincronizează cu Botul Telegram...');
+            const ok = await markStateDirtyAndSync(true, true);
+            if (ok) {
+                showToast('✅ Salvat și sincronizat instant cu Botul Telegram!');
+            } else {
+                showToast('⚠️ Salvat local, dar Cloud-ul nu a răspuns. Se va reîncerca automat!');
+            }
         }
 
         function setFutureQuitPreset(preset) {
@@ -10457,6 +11010,7 @@ Te rog să incluzi clar:
                     moveStats: state.moveStats,
                     tgToken: state.tgToken,
                     tgChatId: state.tgChatId,
+                    cloudSyncUrl: state.cloudSyncUrl,
                     theme: state.theme,
                     fontSize: state.fontSize,
                     apiKey: state.apiKey,
