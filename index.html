@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>RESET v4.0 // Neuro-Camarad</title>
+    <title>RESET v4.8 // Neuro-Camarad</title>
     <meta name="description" content="Ghid neurobiologic, intercepție anti-craving, kinetoterapie și camarad AI pentru renunțare la THC și fumat">
     <meta name="theme-color" id="meta-theme-color" content="#090d16">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -249,7 +249,7 @@
         <div class="flex items-center gap-2 min-w-0">
             <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981] animate-pulse shrink-0"></span>
             <h1 class="text-sm sm:text-base font-extrabold tracking-wider bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 bg-clip-text text-transparent truncate">
-                RESET // NEURO v4.0
+                RESET // NEURO v4.8
             </h1>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
@@ -1071,7 +1071,7 @@
         <div class="glass rounded-3xl p-4 space-y-4 border-cyan-500/40">
             <div class="flex items-center justify-between">
                 <h2 class="text-sm font-bold text-cyan-400 uppercase tracking-wider">🎯 1. Start, Fază, Ancoră &amp; Recompensă</h2>
-                <span class="text-[11px] font-mono text-slate-400">v4.0</span>
+                <span class="text-[11px] font-mono text-slate-400">v4.8</span>
             </div>
 
             <div class="space-y-2">
@@ -3593,6 +3593,14 @@
                 }
             });
 
+            window.addEventListener('focus', () => {
+                checkDayRollover();
+                updateDashboard();
+                if (state.cloudSyncUrl) {
+                    pullCloudState(false);
+                }
+            });
+
             window.addEventListener('pagehide', () => {
                 if (state.cloudSyncUrl && (state.cloudDirty || syncDebounceTimer)) {
                     if (syncDebounceTimer) {
@@ -3711,6 +3719,24 @@
             'healthProfile', 'aiMemorySummary'
         ]);
 
+        function normalizeCloudSyncUrl(raw) {
+            let s = String(raw || "").trim();
+            if (!s) return "";
+            if (!/^https?:\/\//i.test(s)) s = "https://" + s;
+            try {
+                const u = new URL(s);
+                if (u.hostname.endsWith('.workers.dev') && (u.pathname === '/setup' || u.pathname === '/status' || u.pathname === '/setup/' || u.pathname === '/status/')) {
+                    return u.origin;
+                }
+                if (u.hostname.endsWith('.workers.dev') && u.pathname === '/') {
+                    return u.origin;
+                }
+                return u.toString();
+            } catch (e) {
+                return s;
+            }
+        }
+
         function setCloudSyncStatus(msg, isError = false) {
             const el = document.getElementById('cloud-sync-status');
             if (!el) return;
@@ -3795,6 +3821,8 @@
                 'mealsEatenToday', 'sosLogsToday', 'quitReason', 'rewardGoal', 'ifThenPlans',
                 'envReset', 'cravingVictoriesToday', 'totalCravingVictories', 'triggerStats', 'cigDelayUntil'
             ];
+            const prevQuitDate = state.quitDate;
+            const prevStepTimesJson = JSON.stringify(state.stepTimes || {});
             keys.forEach(k => {
                 if (remote[k] === undefined || remote[k] === null) return;
                 if (preserveLocalSettings && CLOUD_SETTINGS_KEYS.has(k)) return;
@@ -3873,6 +3901,11 @@
             renderSosTodaySummary();
             renderChatHistory();
             updateDashboard();
+            if (!preserveLocalSettings && (state.quitDate !== prevQuitDate || JSON.stringify(state.stepTimes || {}) !== prevStepTimesJson)) {
+                if (typeof showToast === 'function') {
+                    showToast(`☁️ Setări preluate din Cloud (${(state.quitDate || '').replace('T', ' ')})`);
+                }
+            }
         }
 
         function markStateDirtyAndSync(immediate = false, isSettingsChange = false) {
@@ -3901,7 +3934,13 @@
         }
 
         async function pushCloudState(opts = {}) {
-            if (!state.cloudSyncUrl || !navigator.onLine) return false;
+            const targetUrl = normalizeCloudSyncUrl(state.cloudSyncUrl);
+            if (!targetUrl || !navigator.onLine) return false;
+            if (targetUrl !== state.cloudSyncUrl) {
+                state.cloudSyncUrl = targetUrl;
+                localStorage.setItem('reset_cloudSyncUrl', targetUrl);
+                if (document.getElementById('set-cloud-sync-url')) document.getElementById('set-cloud-sync-url').value = targetUrl;
+            }
             if (isCloudPushInFlight) {
                 needAnotherPush = true;
                 return false;
@@ -3920,7 +3959,7 @@
                 if (opts.keepalive && bodyStr.length < 60000) {
                     fetchOpts.keepalive = true;
                 }
-                const res = await fetch(state.cloudSyncUrl, fetchOpts);
+                const res = await fetch(targetUrl, fetchOpts);
                 const data = await res.json();
                 if (data && data.ok) {
                     if ((state.lastUpdated || 0) <= pushedAt) {
@@ -3931,9 +3970,9 @@
                     setCloudSyncStatus(`✅ Sincronizat (${hhmm})`);
                     return true;
                 }
-                setCloudSyncStatus("⚠️ Răspuns cloud invalid", true);
+                setCloudSyncStatus(`⚠️ Răspuns cloud invalid (HTTP ${res.status})`, true);
             } catch (e) {
-                setCloudSyncStatus("❌ Eroare sync cloud", true);
+                setCloudSyncStatus(`❌ Eroare sync: ${e.message || 'rețea'}`, true);
             } finally {
                 isCloudPushInFlight = false;
                 if (needAnotherPush) {
@@ -3945,7 +3984,13 @@
         }
 
         async function pullCloudState(pushIfEmpty = false) {
-            if (!state.cloudSyncUrl || !navigator.onLine || isCloudSyncBusy) return;
+            const targetUrl = normalizeCloudSyncUrl(state.cloudSyncUrl);
+            if (!targetUrl || !navigator.onLine || isCloudSyncBusy) return;
+            if (targetUrl !== state.cloudSyncUrl) {
+                state.cloudSyncUrl = targetUrl;
+                localStorage.setItem('reset_cloudSyncUrl', targetUrl);
+                if (document.getElementById('set-cloud-sync-url')) document.getElementById('set-cloud-sync-url').value = targetUrl;
+            }
             isCloudSyncBusy = true;
             try {
                 if (syncDebounceTimer) {
@@ -3956,8 +4001,8 @@
                     await pushCloudState();
                 }
 
-                const sep = state.cloudSyncUrl.includes('?') ? '&' : '?';
-                const res = await fetch(`${state.cloudSyncUrl}${sep}action=pull&t=${Date.now()}`);
+                const sep = targetUrl.includes('?') ? '&' : '?';
+                const res = await fetch(`${targetUrl}${sep}action=pull&t=${Date.now()}`);
                 const data = await res.json();
                 if (data && data.ok) {
                     const remote = data.state;
@@ -3985,9 +4030,11 @@
                     } else if (pushIfEmpty) {
                         await pushCloudState();
                     }
+                } else {
+                    setCloudSyncStatus(`⚠️ Pull invalid (verifică URL-ul Cloud)`, true);
                 }
             } catch (e) {
-                setCloudSyncStatus("⚠️ Cloud offline", true);
+                setCloudSyncStatus(`⚠️ Cloud offline (${e.message || 'eroare'})`, true);
             } finally {
                 isCloudSyncBusy = false;
                 initialCloudSyncDone = true;
@@ -3996,17 +4043,23 @@
 
         async function syncWithCloudNow() {
             haptic(30);
-            const urlInput = document.getElementById('set-cloud-sync-url').value.trim();
+            const urlInput = normalizeCloudSyncUrl(document.getElementById('set-cloud-sync-url').value);
             if (!urlInput) {
                 setCloudSyncStatus("❌ Lipește URL-ul Cloud mai întâi!", true);
+                showToast("❌ Lipește Link-ul Cloud Sync mai întâi!");
                 return;
             }
+            document.getElementById('set-cloud-sync-url').value = urlInput;
             state.cloudSyncUrl = urlInput;
             localStorage.setItem('reset_cloudSyncUrl', urlInput);
             setCloudSyncStatus("⏳ Sincronizare în curs...");
             await pullCloudState(true);
-            if (state.lastUpdated > 0) {
-                await pushCloudState();
+            const pushed = await pushCloudState();
+            if (pushed) {
+                showToast(`✅ Sincronizat cu Cloud! (${(state.quitDate || '').replace('T', ' ')})`);
+            } else {
+                const stTxt = document.getElementById('cloud-sync-status')?.innerText || 'Eroare necunoscută';
+                showToast(`⚠️ Sync: ${stTxt}`);
             }
         }
 
@@ -8519,7 +8572,7 @@ Structurează clar cu:
         }
 
         async function fetchCloudBotStatus(cloudUrl) {
-            const base = String(cloudUrl || state.cloudSyncUrl || "").trim();
+            const base = normalizeCloudSyncUrl(cloudUrl || state.cloudSyncUrl || "");
             if (!base) return null;
             const isGas = base.includes('script.google.com');
             let statusUrl = "";
@@ -8539,7 +8592,7 @@ Structurează clar cu:
 
         async function checkBotCloudStatus() {
             haptic(25);
-            const urlInput = (document.getElementById('set-cloud-sync-url')?.value || state.cloudSyncUrl || "").trim();
+            const urlInput = normalizeCloudSyncUrl(document.getElementById('set-cloud-sync-url')?.value || state.cloudSyncUrl || "");
             if (!urlInput) {
                 setTgStatusMsg("❌ Completează mai întâi Link-ul de Sincronizare Automată (Cloudflare / Script URL)!", true);
                 return;
@@ -8583,7 +8636,7 @@ Structurează clar cu:
             if (isSendingTelegramManual) return;
             const token = document.getElementById('set-tg-token').value.trim();
             const chatId = document.getElementById('set-tg-chatid').value.trim();
-            const cloudInput = (document.getElementById('set-cloud-sync-url')?.value || "").trim();
+            const cloudInput = normalizeCloudSyncUrl(document.getElementById('set-cloud-sync-url')?.value || "");
             if (!token || !chatId) {
                 setTgStatusMsg("❌ Completează Token-ul și Chat ID-ul mai întâi!", true);
                 return;
@@ -10879,7 +10932,8 @@ Te rog să incluzi clar:
             state.geminiModel = document.getElementById('set-gemini-model').value;
             state.tgToken = document.getElementById('set-tg-token').value.trim();
             state.tgChatId = document.getElementById('set-tg-chatid').value.trim();
-            state.cloudSyncUrl = document.getElementById('set-cloud-sync-url').value.trim();
+            state.cloudSyncUrl = normalizeCloudSyncUrl(document.getElementById('set-cloud-sync-url').value);
+            if (document.getElementById('set-cloud-sync-url')) document.getElementById('set-cloud-sync-url').value = state.cloudSyncUrl;
             state.stepTimes = {
                 morning: document.getElementById('set-time-morning').value || "09:00",
                 noon: document.getElementById('set-time-noon').value || "12:30",

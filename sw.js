@@ -1,4 +1,4 @@
-const CACHE_NAME = 'reset-neuro-v4.7';
+const CACHE_NAME = 'reset-neuro-v4.8';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
